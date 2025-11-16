@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Intelligent Ingestion Engine</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="hero">
+    <div class="container hero-content">
+      <div>
+        <h1>Intelligent Ingestion Engine</h1>
+        <p>Upload, inspect schemas, and query data from one screen.</p>
+        <p class="api-info">API target: <span id="api-target">detecting…</span></p>
+      </div>
+      <form id="api-config" class="api-config">
+        <label for="api-base-input">API Base URL</label>
+        <div class="api-config__controls">
+          <input id="api-base-input" type="text" placeholder="e.g. http://localhost:3000" />
+          <button id="api-apply-btn" type="submit">Update</button>
+        </div>
+        <small>Change this if your backend runs on a different host or port.</small>
+      </form>
+    </div>
+  </header>
+
+  <main class="container dashboard">
+    <div id="error-box" class="notice" role="alert" hidden></div>
+
+    <section class="panel" id="upload-panel">
+      <h2>Upload</h2>
+      <form id="upload-form" class="form">
+        <label>
+          Source ID
+          <input id="source-input" name="source_id" type="text" placeholder="e.g. site_abc" required />
+        </label>
+        <label>
+          Select File
+          <input id="file-input" name="file" type="file" accept=".txt,.md,.pdf" required />
+        </label>
+        <button id="upload-btn" type="submit">Upload &amp; Parse</button>
+      </form>
+
+      <div id="upload-result" class="result muted">Upload a file to see parsing details.</div>
+
+      <div class="actions">
+        <button id="view-schema-btn" type="button" disabled>View Schema</button>
+        <button id="view-records-btn" type="button" disabled>View Records</button>
+        <button id="view-history-btn" type="button" disabled>View Schema History</button>
+      </div>
+    </section>
+
+    <section class="panel" id="schema-viewer">
+      <h2>Schema</h2>
+      <div id="schema-content" class="result muted">Schema details will appear here.</div>
+    </section>
+
+    <section class="panel" id="records-viewer">
+      <h2>Records</h2>
+      <div id="records-content" class="result muted">Records preview will appear here.</div>
+    </section>
+
+    <section class="panel" id="history-viewer">
+      <h2>Schema History</h2>
+      <div id="history-content" class="result muted">Schema history will appear here.</div>
+    </section>
+
+    <section class="panel" id="query-panel">
+      <h2>Ask a Question</h2>
+      <textarea id="query-input" rows="4" placeholder="Ask a question about this data…"></textarea>
+      <button id="run-query-btn" type="button">Run Query</button>
+      <div id="query-results" class="result muted">Query results will appear here.</div>
+    </section>
+  </main>
+
+  <script type="module" src="script.js"></script>
+</body>
+</html>

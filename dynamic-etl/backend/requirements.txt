@@ -1,0 +1,15 @@
+# Streamlit - Web app framework
+streamlit==1.28.1
+
+# Pydantic - Data validation and serialization
+pydantic==2.5.0
+
+# Python dotenv - Environment variable configuration
+python-dotenv==1.0.0
+
+# Python-magic - MIME type detection
+python-magic==0.4.27
+
+# File type detection
+filetype==1.2.0
+
