@@ -1,6 +1,6 @@
 """
 Local Storage Manager
-Handles persistent storage of input data, output schemas, and generated artifacts
+Handles persistent storage of input data, output schemas
 """
 
 import sqlite3
