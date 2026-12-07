@@ -5,18 +5,11 @@ secondaryBackgroundColor = "#f0f2f6"
 textColor = "#262730"
 font = "sans serif"
 
-[client]
-showErrorDetails = false
-toolbarMode = "minimal"
-
-[logger]
-level = "warning"
-
 [server]
 headless = true
 enableXsrfProtection = true
 enableCORS = true
+maxUploadSize = 10
 
 [browser]
 gatherUsageStats = false
-serverAddress = "localhost"
