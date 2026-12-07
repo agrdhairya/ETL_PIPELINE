@@ -7,6 +7,8 @@ import sqlite3
 import json
 import csv
 import os
+from pathlib import Path
+from contextlib import closing
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 import logging
@@ -17,11 +19,14 @@ logger = logging.getLogger(__name__)
 class LocalStorageManager:
     """Manages persistent local storage using SQLite"""
     
-    DB_PATH = "etl_data.db"
+    DB_PATH = Path(os.environ.get(
+        "ETL_DB_PATH", str(Path(__file__).resolve().parent / "data" / "etl_data.db")
+    )).expanduser().resolve()
     
     @staticmethod
     def initialize_db():
         """Create database tables if they don't exist"""
+        Path(LocalStorageManager.DB_PATH).parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(LocalStorageManager.DB_PATH)
         cursor = conn.cursor()
         
@@ -94,6 +99,52 @@ class LocalStorageManager:
         conn.close()
         logger.info("Database initialized successfully")
     
+    @staticmethod
+    def save_processed_upload(result, filename, mime_type, content):
+        """Save upload, records, and schema atomically or raise on failure."""
+        source_id = result["source_id"]
+        file_id = result["file_id"]
+        schema_id = result["schema_id"]
+        with closing(sqlite3.connect(LocalStorageManager.DB_PATH)) as conn, conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("""
+                INSERT INTO uploads (id, source_id, filename, mime_type, file_content, file_size_mb)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (file_id, source_id, filename, mime_type, content, len(content) / 1_000_000))
+            conn.executemany("""
+                INSERT INTO records (source_id, upload_id, record_data, record_index)
+                VALUES (?, ?, ?, ?)
+            """, [(source_id, file_id, json.dumps(record), idx)
+                  for idx, record in enumerate(result["records"])])
+            conn.execute("""
+                INSERT INTO schemas (id, source_id, upload_id, schema_type, schema_data, canonical_schema)
+                VALUES (?, ?, ?, 'canonical', ?, ?)
+            """, (schema_id, source_id, file_id, json.dumps(result["schema"]),
+                  json.dumps(result["canonical_schema"].to_dict())))
+
+    @staticmethod
+    def load_sources() -> Dict[str, Any]:
+        """Read every schema version and only the latest records for each source."""
+        with closing(sqlite3.connect(LocalStorageManager.DB_PATH)) as conn:
+            rows = conn.execute("""
+                SELECT source_id, upload_id, schema_data, canonical_schema
+                FROM schemas ORDER BY rowid
+            """).fetchall()
+            sources = {}
+            for source_id, upload_id, schema_data, canonical in rows:
+                source = sources.setdefault(source_id, {"versions": []})
+                source["versions"].append(json.loads(schema_data))
+                source["upload_id"] = upload_id
+                source["canonical"] = json.loads(canonical) if canonical else None
+            for source in sources.values():
+                source["records"] = [
+                    json.loads(row[0]) for row in conn.execute("""
+                        SELECT record_data FROM records WHERE upload_id = ?
+                        ORDER BY record_index
+                    """, (source["upload_id"],))
+                ]
+            return sources
+
     @staticmethod
     def save_upload(upload_id: str, source_id: str, filename: str, mime_type: str, 
                    content: bytes, file_size_mb: float) -> bool:
