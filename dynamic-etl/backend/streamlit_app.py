@@ -6,19 +6,18 @@ With persistent local storage and download options
 """
 
 import streamlit as st
-import random
-import string
+import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 import logging
-from functools import lru_cache
-from phase0_validation import Phase0Validator, EndpointContract, HealthCheck, SUPPORTED_MIME_TYPES
+from phase0_validation import Phase0Validator, EndpointContract, HealthCheck, SUPPORTED_MIME_TYPES, EXTENSION_TO_MIME
 from phase1_parsing import Phase1Parser, FragmentExtractor, ExtractionMetrics, TestDataGenerator
 from phase2_schema import SchemaExtractor, SchemaValidator, CanonicalSchema, TypeDetector
 from local_storage import LocalStorageManager, FileExporter
+from pipeline import prepare_upload, history_entry, filter_records
 
-# Initialize database
-LocalStorageManager.initialize_db()
+# Hosted demos are isolated per browser session; local persistence is opt-in.
+STORAGE_MODE = os.environ.get('ETL_STORAGE_MODE', 'session').strip().lower()
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -32,20 +31,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
     menu_items={"About": "ETL v1.0 - Built with Streamlit"}
 )
-
-# Suppress browser console warnings
-st.markdown("""
-<script>
-    // Suppress Vega-Lite console warnings
-    const originalWarn = console.warn;
-    console.warn = function(...args) {
-        if (args[0]?.includes?.('LaTeX') || args[0]?.includes?.('Scale bindings')) {
-            return;
-        }
-        originalWarn.apply(console, args);
-    };
-</script>
-""", unsafe_allow_html=True)
 
 # Custom CSS - Optimized
 st.markdown("""
@@ -88,199 +73,59 @@ if 'parse_results' not in st.session_state:
     st.session_state.parse_results = {}
 
 
-@lru_cache(maxsize=1)
-def _get_char_set() -> str:
-    """Cache character set for ID generation."""
-    return string.ascii_lowercase + string.digits
+if STORAGE_MODE not in {"session", "local"}:
+    st.error("ETL_STORAGE_MODE must be 'session' or 'local'.")
+    st.stop()
 
-
-def _generate_id(prefix: str) -> str:
-    """Return a short deterministic-looking identifier."""
-    chars = _get_char_set()
-    token = ''.join(random.choices(chars, k=6))
-    return f'{prefix}_{token}'
+if STORAGE_MODE == "local" and not st.session_state.get("storage_loaded"):
+    try:
+        LocalStorageManager.initialize_db()
+        for source_id, stored in LocalStorageManager.load_sources().items():
+            versions = stored["versions"]
+            st.session_state.schemas[source_id] = versions[-1]
+            st.session_state.records[source_id] = stored["records"]
+            st.session_state.schema_history[source_id] = [
+                history_entry(schema, versions[i - 1] if i else None)
+                for i, schema in enumerate(versions)
+            ]
+            if stored["canonical"]:
+                st.session_state.canonical_schemas[source_id] = CanonicalSchema.from_dict(stored["canonical"])
+        st.session_state.storage_loaded = True
+    except Exception:
+        logger.exception("Could not initialize local storage")
+        st.error("Could not open the configured SQLite database. Check ETL_DB_PATH and permissions.")
+        st.stop()
 
 
 def process_upload(source_id: str, file_content: bytes, filename: str, mime_type: str) -> Dict[str, Any]:
-    """Process uploaded file with Phase 0 validation and Phase 1 parsing."""
-    
-    # Phase 0: Validate upload contract
-    validation = Phase0Validator.validate_upload_contract(
-        source_id, filename, file_content, mime_type
-    )
-    
-    if not validation["contract_met"]:
-        raise ValueError(f"Upload contract validation failed: {', '.join(validation['errors'])}")
-    
-    # Validation
-    source_id = source_id.strip()
-    if not source_id or len(source_id) > 100:
-        raise ValueError('source_id must be 1-100 characters.')
-    
-    if not filename or len(filename) > 200:
-        raise ValueError('filename is invalid.')
-    
-    if len(file_content) == 0:
-        raise ValueError('file cannot be empty.')
-    
-    max_size = 10_000_000  # 10MB limit
-    if len(file_content) > max_size:
-        raise ValueError(f'file size exceeds {max_size / 1_000_000:.0f}MB limit.')
-    
-    # Process file
-    text = file_content.decode('utf-8', errors='ignore') or '(binary content)'
-    generated_at = datetime.utcnow().isoformat()
-    schema_id = _generate_id('schema')
-    file_id = _generate_id('file')
-    
-    file_size_mb = len(file_content) / 1_000_000
-    logger.info(f'Processing: source_id={source_id}, file={filename}, size={file_size_mb:.2f}MB')
-    
-    # Phase 1: Parse document and extract fragments
-    parse_result = Phase1Parser.parse_document(
-        text=text,
-        source_id=source_id,
-        filename=filename,
-        mime_type=mime_type,
-        apply_ocr=False  # Set to True for PDF OCR processing
-    )
-    
-    # Phase 2: Extract canonical schema from fragments
-    fragments = parse_result.get('fragments', [])
-    canonical_schema = SchemaExtractor.extract_schema(
-        source_id=source_id,
-        schema_id=schema_id,
-        filename=filename,
-        mime_type=mime_type,
-        fragments=fragments
-    )
-    
-    # Store canonical schema
-    st.session_state.canonical_schemas[source_id] = canonical_schema
-    st.session_state.parse_results[source_id] = parse_result
-    
-    # Create traditional schema for backward compatibility
-    fields = [
-        {'name': 'title', 'path': '$.metadata.title', 'type': 'string', 'nullable': False, 'confidence': 0.94},
-        {'name': 'author', 'path': '$.metadata.author', 'type': 'string', 'nullable': True, 'confidence': 0.76},
-        {'name': 'content', 'path': '$.content.body', 'type': 'text', 'nullable': False, 'confidence': 0.89},
-    ]
-    
-    schema = {
-        'schema_id': schema_id,
-        'generated_at': generated_at,
-        'compatible_dbs': ['PostgreSQL', 'MongoDB'],
-        'fields': fields,
-    }
-    
+    result = prepare_upload(source_id, file_content, filename, mime_type)
+    source_id = result["source_id"]
+    schema = result["schema"]
+    if STORAGE_MODE == "local":
+        # Do not report success or change the UI state if the transaction fails.
+        LocalStorageManager.save_processed_upload(result, filename, mime_type, file_content)
+
+    previous = st.session_state.schemas.get(source_id)
+    st.session_state.schema_history.setdefault(source_id, []).append(history_entry(schema, previous))
     st.session_state.schemas[source_id] = schema
-    
-    # Store history
-    history_entry = {
-        **schema,
-        'diff_summary': {'added_fields': len(fields), 'removed_fields': 0, 'modified_fields': 0},
-    }
-    st.session_state.schema_history.setdefault(source_id, []).append(history_entry)
-    
-    # Create records from fragments
-    sample_records = []
-    for idx, fragment in enumerate(parse_result.get('fragments', [])[:20], start=1):
-        sample_records.append({
-            'record_id': f'{schema_id}_{idx}',
-            'fragment_type': fragment.get('type', 'unknown'),
-            'text': fragment.get('content', ''),
-            'offset': fragment.get('start_offset', 0),
-            'confidence': fragment.get('confidence', 0.0),
-            'length': fragment.get('content_length', 0),
-        })
-    
-    if not sample_records:
-        snippet_lines = [line.strip() for line in text.splitlines() if line.strip()]
-        for idx, chunk in enumerate(snippet_lines[:10], start=1):
-            if len(chunk) > 0:
-                sample_records.append({
-                    'record_id': f'{schema_id}_{idx}',
-                    'fragment_type': 'text_block',
-                    'text': chunk,
-                    'offset': 0,
-                    'confidence': 0.95,
-                    'length': len(chunk),
-                })
-    
-    st.session_state.records[source_id] = sample_records
-    
-    # Save to persistent SQLite storage
-    try:
-        LocalStorageManager.save_upload(
-            upload_id=file_id,
-            source_id=source_id,
-            filename=filename,
-            mime_type=mime_type,
-            content=file_content,
-            file_size_mb=file_size_mb
-        )
-        LocalStorageManager.save_records(
-            source_id=source_id,
-            upload_id=file_id,
-            records=sample_records
-        )
-        LocalStorageManager.save_schema(
-            schema_id=schema_id,
-            source_id=source_id,
-            upload_id=file_id,
-            schema=schema,
-            canonical_schema=canonical_schema.to_dict()
-        )
-        logger.info(f'Successfully saved to persistent storage: {source_id}')
-    except Exception as e:
-        logger.error(f'Failed to save to persistent storage: {str(e)}')
-        # Continue processing even if storage fails (non-critical)
-    
-    # Get parsed summary from Phase 1 parsing
-    parsed_summary = parse_result['parsed_summary']
-    
-    return {
-        'status': 'ok',
-        'source_id': source_id,
-        'file_id': file_id,
-        'schema_id': schema_id,
-        'parsed_fragments_summary': parsed_summary,
-        'sample_records': sample_records,
-        'extraction_metrics': parse_result['metrics'],
-        'canonical_schema': canonical_schema.to_dict(),
-    }
+    st.session_state.canonical_schemas[source_id] = result["canonical_schema"]
+    st.session_state.parse_results[source_id] = result["parse_result"]
+    st.session_state.records[source_id] = result["records"]
+    return result
 
 
 def query_records(source_id: str, query_text: str) -> tuple[List[Dict[str, Any]], int]:
-    """Query records using natural language. Returns (filtered_records, total_count)."""
     records = st.session_state.records.get(source_id, [])
-    if not records:
-        raise ValueError(f'No records available for {source_id}')
-    
-    # Optimize: pre-compile query once
-    query_lower = query_text.lower()
-    query_words = [w for w in query_lower.split() if w]  # Remove empty strings
-    
-    if not query_words:
-        return records, len(records)
-    
-    # Filter records: match any word in query
-    filtered = [
-        record for record in records
-        if any(word in record.get('text', '').lower() for word in query_words)
-    ]
-    
-    # Return all if no matches
-    if not filtered:
-        filtered = records
-    
-    logger.info(f'Query: source_id={source_id}, matched={len(filtered)}/{len(records)}')
-    return filtered, len(records)
+    return filter_records(records, query_text), len(records)
 
 
 # Header
 st.markdown("# 📊 Intelligent Ingestion Engine")
-st.markdown("Upload, inspect schemas, and query data from one screen.")
+st.markdown("Upload, inspect schemas, and search data from one screen.")
+if STORAGE_MODE == "local":
+    st.caption("Local SQLite storage — intended for trusted, single-user use.")
+else:
+    st.caption("Session-only demo — uploads are isolated and are not retained after the session ends.")
 
 # Info box
 with st.container():
@@ -313,9 +158,9 @@ with tab1:
     with col2:
         uploaded_file = st.file_uploader(
             "Select File",
-            type=["txt", "pdf", "csv", "json"],
+            type=[ext.lstrip(".") for ext in EXTENSION_TO_MIME],
             accept_multiple_files=False,
-            help="Upload a text, PDF, CSV, or JSON file"
+            help="Upload UTF-8 text, Markdown, HTML, CSV, JSON or a text-based PDF (no OCR)"
         )
     
     # Display supported MIME types
@@ -334,24 +179,18 @@ with tab1:
             try:
                 with st.spinner("⏳ Processing file..."):
                     # Determine MIME type
-                    mime_type_map = {
-                        'txt': 'text/plain',
-                        'pdf': 'application/pdf',
-                        'csv': 'text/csv',
-                        'json': 'application/json',
-                    }
-                    ext = uploaded_file.name.split('.')[-1].lower()
-                    mime_type = mime_type_map.get(ext, 'application/octet-stream')
-                    
+                    ext = "." + uploaded_file.name.rsplit(".", 1)[-1].lower()
+                    mime_type = EXTENSION_TO_MIME[ext].value
+
                     result = process_upload(
                         source_id,
-                        uploaded_file.read(),
+                        uploaded_file.getvalue(),
                         uploaded_file.name,
                         mime_type
                     )
                 
                 st.success("✅ File uploaded and validated with Phase 0 checks!")
-                st.session_state.current_source = source_id
+                st.session_state.current_source = result['source_id']
                 
             except ValueError as e:
                 st.error(f"❌ Error: {str(e)}")
@@ -428,7 +267,8 @@ with tab3:
             with col1:
                 st.metric("Total Records", len(records))
             
-            limit = st.slider("Show records", 1, min(len(records), 20), min(len(records), 10))
+            limit = (st.slider("Show records", 1, min(len(records), 20), min(len(records), 10))
+                     if len(records) > 1 else len(records))
             
             st.dataframe(
                 records[:limit],
@@ -592,7 +432,7 @@ with tab6:
 
 # TAB 5 continued
 with tab5:
-    st.subheader("Ask a Question")
+    st.subheader("Search Records")
     
     if st.session_state.records:
         source_id = st.selectbox(
@@ -602,8 +442,8 @@ with tab5:
         )
         
         query_text = st.text_area(
-            "Natural Language Query",
-            placeholder="Ask a question about this data...",
+            "Search keywords",
+            placeholder="Enter one or more words to match...",
             height=100
         )
         
@@ -624,6 +464,8 @@ with tab5:
                         st.metric("Total Records", total)
                     
                     st.subheader("Query Results")
+                    if not results:
+                        st.info("No matching records.")
                     st.dataframe(
                         results,
                         use_container_width=True,
@@ -929,7 +771,8 @@ with tab8:
                 st.dataframe(field_data, use_container_width=True, hide_index=True)
                 
                 # Detailed field info
-                with st.expander("📌 Detailed Field Information"):
+                with st.container():
+                    st.subheader("Detailed Field Information")
                     for field in schema_dict['fields']:
                         with st.expander(f"**{field['name']}** - {field['type']}"):
                             col1, col2 = st.columns(2)

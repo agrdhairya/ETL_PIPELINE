@@ -163,6 +163,19 @@ class CanonicalSchema:
         }
 
 
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'CanonicalSchema':
+        """Restore a stored schema including nested dataclasses and provider enums."""
+        return cls(**{
+            **data,
+            'fields': [SchemaField(**{
+                **f, 'source_offsets': [SourceOffset(**offset) for offset in f['source_offsets']]
+            }) for f in data['fields']],
+            'primary_key_candidates': [PrimaryKeyCandidate(**pk) for pk in data['primary_key_candidates']],
+            'compatible_dbs': [DatabaseProvider(db) for db in data['compatible_dbs']],
+        })
+
+
 class TypeDetector:
     """Detect and map data types from sample values"""
     

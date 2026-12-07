@@ -4,6 +4,8 @@ Validates endpoints, MIME types, and content handling
 """
 
 import logging
+import json
+from pathlib import Path
 from typing import Tuple, Dict, Any
 from enum import Enum
 
@@ -17,6 +19,7 @@ class MimeType(str, Enum):
     TEXT_MARKDOWN = "text/markdown"
     TEXT_MARKDOWN_ALT = "text/x-markdown"
     TEXT_CSV = "text/csv"
+    TEXT_HTML = "text/html"
     APPLICATION_JSON = "application/json"
     MULTIPART_FORM = "multipart/form-data"
 
@@ -28,6 +31,8 @@ class FileExtension(str, Enum):
     MD = ".md"
     MARKDOWN = ".markdown"
     CSV = ".csv"
+    HTML = ".html"
+    HTM = ".htm"
     JSON = ".json"
 
 
@@ -38,6 +43,8 @@ EXTENSION_TO_MIME = {
     ".md": MimeType.TEXT_MARKDOWN,
     ".markdown": MimeType.TEXT_MARKDOWN,
     ".csv": MimeType.TEXT_CSV,
+    ".html": MimeType.TEXT_HTML,
+    ".htm": MimeType.TEXT_HTML,
     ".json": MimeType.APPLICATION_JSON,
 }
 
@@ -48,6 +55,7 @@ SUPPORTED_MIME_TYPES = {
     MimeType.TEXT_MARKDOWN,
     MimeType.TEXT_MARKDOWN_ALT,
     MimeType.TEXT_CSV,
+    MimeType.TEXT_HTML,
     MimeType.APPLICATION_JSON,
 }
 
@@ -57,7 +65,7 @@ FILE_SIGNATURES = {
     "text/plain": None,  # No signature, accept any text
     "text/markdown": None,
     "text/csv": None,
-    "application/json": b"{",  # JSON typically starts with {
+    "application/json": None,  # Validated with the JSON parser below
 }
 
 
@@ -102,14 +110,9 @@ class Phase0Validator:
         if not filename:
             return False, "Filename is empty"
         
-        # Extract extension
-        ext = None
-        for part in filename.lower().split("."):
-            if part in [e.value.lstrip(".") for e in FileExtension]:
-                ext = f".{part}"
-                break
-        
-        if not ext:
+        ext = Path(filename).suffix.lower()
+
+        if ext not in EXTENSION_TO_MIME:
             supported = ", ".join([e.value for e in FileExtension])
             return False, f"Unsupported file extension in '{filename}'. Supported: {supported}"
         
@@ -136,7 +139,17 @@ class Phase0Validator:
         if not content:
             return False, "File content is empty"
         
-        mime_type_lower = mime_type.lower()
+        mime_type_lower = mime_type.lower().strip()
+        expected = EXTENSION_TO_MIME.get(Path(filename).suffix.lower())
+        if expected and not (mime_type_lower == expected.value or
+                             expected == MimeType.TEXT_MARKDOWN and mime_type_lower == MimeType.TEXT_MARKDOWN_ALT.value):
+            return False, "File extension does not match MIME type"
+        if mime_type_lower == MimeType.APPLICATION_JSON.value:
+            try:
+                json.loads(content.decode('utf-8-sig'))
+            except (UnicodeDecodeError, ValueError):
+                return False, "File is not valid UTF-8 JSON"
+            return True, "JSON content validated"
         
         # Get file signature to validate
         signature = FILE_SIGNATURES.get(mime_type_lower)

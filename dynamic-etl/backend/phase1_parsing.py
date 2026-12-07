@@ -36,7 +36,7 @@ class Fragment:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "type": self.type.value,
-            "content": self.content[:100],  # Truncate for display
+            "content": self.content,
             "start_offset": self.start_offset,
             "end_offset": self.end_offset,
             "line_number": self.line_number,
@@ -356,6 +356,12 @@ class Phase1Parser:
         
         # Extract fragments
         fragments_by_type = FragmentExtractor.extract_all_fragments(text)
+        if mime_type == 'application/json':
+            # A complete JSON document may be an array or deeply nested object.
+            json.loads(text)
+            fragments_by_type[FragmentType.JSON] = [Fragment(
+                FragmentType.JSON, text, 0, len(text), 1, 1.0, {}
+            )]
         
         # Calculate metrics
         metrics = ExtractionMetrics.calculate_metrics(fragments_by_type)

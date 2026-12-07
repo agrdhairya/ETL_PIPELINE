@@ -1,163 +1,63 @@
-# Debugging Summary and Project Overview
+# Intelligent Ingestion Engine — Dynamic ETL
 
-## 1. Project Description
+A Streamlit dashboard for extracting fragments from uploaded files, inferring a schema, inspecting records, tracking schema versions, searching text, and exporting data for downstream use.
 
-This project implements a dynamic ETL (Extract, Transform, Load) pipeline designed to handle unstructured and semi-structured data from multiple file formats, including text, Markdown, JSON, HTML, and mixed fragments.
-Its primary capabilities include:
+## Run locally
 
-* File ingestion through a web interface
-* Intelligent file-type detection and parsing
-* Extraction of JSON fragments, HTML tables, CSV-like blocks, and key-value lines
-* Schema generation based on the data encountered
-* Schema evolution tracking across multiple uploads
-* Query endpoints allowing natural-language or structured filtering
-* Frontend dashboard for uploading, reviewing schemas, and sending queries
-* Backend written in Python using FastAPI
-* Frontend written using HTML, CSS, and JavaScript
+Python 3.11 or 3.12 is recommended. No external API keys, database accounts, or cloud services are required.
 
-The system is designed for hackathon conditions, focusing on extensibility, clarity, and reliability while avoiding external dependencies that could break offline or constrained environments.
+From the repository root on Windows PowerShell:
 
----
-
-## 2. Summary of Issues Identified and Resolved
-
-A total of six issues were detected during debugging and all were resolved.
-The fixes improved security, reliability, input handling, and data consistency.
-
-| Issue No. | Description                                                           | Location         | Category | Status   |
-| --------- | --------------------------------------------------------------------- | ---------------- | -------- | -------- |
-| 1         | Cross-site scripting vulnerability caused by improper DOM insertion   | script.js        | Critical | Resolved |
-| 2         | Network timeout due to long-running or stalled API requests           | script.js        | High     | Resolved |
-| 3         | Inconsistent or non-deterministic query processing                    | apps.py          | Medium   | Resolved |
-| 4         | Missing or insufficient input validation for user-supplied parameters | apps.py          | Medium   | Resolved |
-| 5         | Records not returned consistently due to missing serialization logic  | apps.py          | Medium   | Resolved |
-| 6         | Dependencies not fully documented and missing helpful additions       | requirements.txt | Low      | Resolved |
-
----
-
-## 3. Files Updated During Debugging
-
-### Backend
-
-1. **apps.py**
-
-   * Added validation for user inputs.
-   * Improved query filtering logic to ensure deterministic results.
-   * Fixed inconsistent record serialization in responses.
-   * Enhanced error reporting and exception handling.
-
-2. **requirements.txt**
-
-   * Added missing entries.
-   * Documented dependencies for clarity.
-   * Included optional utilities such as python-dotenv for improved configuration handling.
-
-### Frontend
-
-1. **script.js**
-
-   * Replaced vulnerable DOM insertion with safe DOM update methods.
-   * Implemented request timeout handling using AbortController.
-   * Added input validation and error differentiation.
-
-2. **index.html**
-
-   * No changes needed; structure is clean and correctly implemented.
-
-3. **style.css**
-
-   * No changes needed; styling is consistent and responsive.
-
-### Documentation Files Created
-
-* `DEBUG_REPORT.md`
-* `FIXES_SUMMARY.md`
-* `BEFORE_AFTER_COMPARISON.md`
-* `DEBUG_VERIFICATION_REPORT.md`
-* Updated `README.md`
-
-These documents provide detailed explanations of the issues found, how they were fixed, and verification steps confirming system integrity.
-
----
-
-## 4. Security Enhancements
-
-Several security improvements were added to ensure safe operation:
-
-* Replaced unsafe DOM insertion methods that could allow XSS attacks.
-* Added validation for query parameters and user inputs.
-* Introduced size restrictions on file uploads to prevent resource exhaustion.
-* Implemented timeout protection for fetch requests to avoid stalled network operations.
-* Ensured backend responses validate data before returning to the client.
-
----
-
-## 5. Performance Improvements
-
-* Introduced a 30-second request timeout for network operations.
-* Enhanced filtering logic to produce consistent query outcomes.
-* Reduced unnecessary DOM operations by using fragment-based rendering.
-* Improved error reporting to reduce debugging time and simplify diagnostics.
-
----
-
-## 6. Functional Verification
-
-All major components of the application have been verified:
-
-* Python backend syntax and logic validated.
-* JavaScript frontend tested and validated.
-* API endpoints tested for correct request/response handling.
-* File upload workflow confirmed to be functioning.
-* Schema generation confirmed to be correct and consistent.
-* Schema history confirmed to be versioned and retrievable.
-* Query endpoint confirmed to return expected responses under multiple test cases.
-
----
-
-## 7. Next Recommended Steps
-
-### Immediate Actions
-
-Install updated Python dependencies:
-
-```
-pip install -r backend/requirements.txt
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:ETL_STORAGE_MODE = "local"
+.\.venv\Scripts\python.exe -m streamlit run dynamic-etl/backend/streamlit_app.py --server.address 127.0.0.1
 ```
 
-Perform manual validation:
+On macOS/Linux:
 
-* Upload different input files (JSON, HTML, Markdown, mixed).
-* Verify schema generation.
-* Test schema evolution across multiple uploads.
-* Run natural-language queries against the dataset.
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+ETL_STORAGE_MODE=local .venv/bin/python -m streamlit run dynamic-etl/backend/streamlit_app.py --server.address 127.0.0.1
+```
 
-### Short-Term Recommendations
+Open http://localhost:8501. Choose a source ID and upload a UTF-8 TXT, Markdown, CSV, JSON, HTML or a text-based PDF (maximum 10 MB). PDF OCR is not implemented.
 
-* Add automated tests for backend API endpoints.
-* Create `.env.example` for environment configuration.
-* Implement automated scanning for security vulnerabilities.
+## Storage modes
 
-### Long-Term Enhancements
+| Setting | Behavior |
+| --- | --- |
+| `ETL_STORAGE_MODE=session` (default) | Separates uploads by Streamlit browser session. Data is not retained after the session ends. Use for demonstrations. |
+| `ETL_STORAGE_MODE=local` | SQLite persistence across sessions/restarts; intended for trusted single-user operation bound to localhost. Do not expose this mode publicly. |
+| `ETL_DB_PATH` | Optional path to the private SQLite database when local mode is enabled. Default: `dynamic-etl/backend/data/etl_data.db`. |
 
-* Add PDF parsing functionality.
-* Implement a more advanced normalization strategy.
-* Add integration tests and stress-testing scripts.
-* Introduce monitoring and logging for production deployment.
+The app creates its storage directory and database automatically. Upload, records and schema writes commit together. In local mode, a fresh session restores all schema versions and the latest records for each source. Back up your database separately; never commit it.
 
----
+## Deployment
 
-## 8. Current Status
+For a hosted Streamlit demo, select this repository and branch `main`, with the main file `dynamic-etl/backend/streamlit_app.py`. Dependencies are declared under the backend and at the repository root. Use the default session mode; do not enable shared local SQLite on a publicly accessible application. A persistent hosted multi-user service needs authentication, per-user data isolation and a durable storage service, which are not implemented in this project.
 
-All known issues have been resolved.
-The application is stable, secure, and ready for further development, testing, or deployment.
+The PostgreSQL/MySQL/Snowflake DDL and MongoDB schema outputs are *generated artifacts only*. This app does not connect to external databases or execute SQL. Keyword searches match uploaded fragment text; they do not use an external AI or LLM.
 
-If you want, I can now:
+## Test
 
-* Rewrite the entire README in a more professional format
-* Generate full API documentation
-* Write unit tests for backend endpoints
-* Improve the UI design
-* Add a complete PDF parsing pipeline
+```bash
+python -m unittest discover -s tests -v
+```
 
-Tell me what you want next.
+The tests exercise upload validation, schema inference, keyword search, atomic persistence, and restoration. The optional Streamlit startup test runs if the app dependency is installed.
+
+## Layout
+
+- `dynamic-etl/backend/streamlit_app.py` — active dashboard
+- `dynamic-etl/backend/pipeline.py` — upload processing and query helpers
+- `dynamic-etl/backend/phase0_validation.py` — file validation
+- `dynamic-etl/backend/phase1_parsing.py` — fragment extraction
+- `dynamic-etl/backend/phase2_schema.py` — schema inference and export generation
+- `dynamic-etl/backend/local_storage.py` — SQLite storage and file exports
+- `dynamic-etl/frontend/` — legacy HTML/JS prototype. Its original FastAPI service is no longer present; do not use this directory as the current app.
+- `tests/` — automated checks
+
+Older implementation notes are historical; the instructions in this README take precedence.
