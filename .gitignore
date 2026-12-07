@@ -1,0 +1,19 @@
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Runtime uploads and local databases
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Private configuration
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
